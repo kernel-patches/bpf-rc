@@ -13,6 +13,7 @@
 #include <linux/module.h>
 #include <linux/nospec.h>
 #include <linux/prctl.h>
+#include <linux/sched/isolation.h>
 #include <linux/sched/smt.h>
 #include <linux/pgtable.h>
 #include <linux/bpf.h>
@@ -2256,9 +2257,19 @@ static void __bpf_arch_ibpb(void *unused)
 	write_ibpb();
 }
 
+static bool bpf_ibpb_needed(int cpu, void *unused)
+{
+	return housekeeping_cpu(cpu, HK_TYPE_KERNEL_NOISE);
+}
+
 void bpf_arch_ibpb(void)
 {
-	on_each_cpu(__bpf_arch_ibpb, NULL, 1);
+	on_each_cpu_cond(bpf_ibpb_needed, __bpf_arch_ibpb, NULL, 1);
+}
+
+void bpf_arch_ibpb_local(void)
+{
+	__bpf_arch_ibpb(NULL);
 }
 
 static bool __init cpu_wants_ibpb_bpf(void)
@@ -2351,6 +2362,7 @@ static void __init spectre_v2_apply_mitigation(void)
 #ifdef CONFIG_BPF_JIT
 	if (cpu_wants_ibpb_bpf()) {
 		static_call_update(bpf_arch_pred_flush, bpf_arch_ibpb);
+		static_call_update(bpf_arch_pred_flush_local, bpf_arch_ibpb_local);
 		static_branch_enable(&bpf_pred_flush_enabled);
 		pr_info("Enabling IBPB for BPF\n");
 	}
